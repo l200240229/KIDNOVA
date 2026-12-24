@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import cv2
+import numpy as np
+from fastapi.testclient import TestClient
+
+from scripts.generate_sample_images import (
+    make_blurry_oral_film_png,
+    make_dark_oral_film_png,
+    make_empty_background_png,
+    make_offcenter_oral_film_png,
+    make_valid_oral_film_png,
+)
+
+
+def test_screening_valid_png_and_jpeg(client: TestClient, auth_headers: dict[str, str]):
+    valid_png = make_valid_oral_film_png()
+    resp = client.post(
+        "/api/v1/screening/analyze",
+        headers=auth_headers,
+        files={"file": ("oral_film.png", valid_png, "image/png")},
+        data={"source_type": "upload"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert body["quality_passed"] is True
+    assert body["film_detected"] is True
+    assert body["saved_to_history"] is True
+    assert body["analysis_id"] is not None
+    assert body["image_format"] == "PNG"
+    assert body["is_simulation"] is True
+    assert body["roi_bbox"] is not None
+    assert body["annotated_preview_base64"].startswith("data:image/jpeg;base64,")
+
+    # Color metrics populated
+    assert set(body["rgb_mean"].keys()) == {"r", "g", "b"}
+    assert set(body["hsv_mean"].keys()) == {"h", "s", "v"}
+    assert set(body["lab_mean"].keys()) == {"l", "a", "b"}
+    assert body["delta_e_76"] >= 0
+    assert body["delta_e_2000"] >= 0
+    assert 0 <= body["intensity_change_pct"] <= 100
+
+    # Ensure NO DKD diagnostic risk classification is emitted
+    assert "dkd_risk_level" not in body
+    assert "diagnosis" not in body
+    assert "bukan kategori risiko dkd" in body["non_diagnostic_notice_id"].lower()
+
+    # Also test JPG upload
+    arr = np.frombuffer(valid_png, dtype=np.uint8)
+    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    ok, jpg_buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+    assert ok
+    jpg_resp = client.post(
+        "/api/v1/screening/analyze",
+        headers=auth_headers,
+        files={"file": ("oral_film.jpg", jpg_buf.tobytes(), "image/jpeg")},
+        data={"source_type": "camera"},
+    )
+    assert jpg_resp.status_code == 200
+    assert jpg_resp.json()["quality_passed"] is True
+    assert jpg_resp.json()["image_format"] == "JPEG"
+    assert jpg_resp.json()["source_type"] == "camera"
+
+    # History contains both saved analyses
+    overview = client.get("/api/v1/screening", headers=auth_headers).json()
+    assert len(overview["history"]) == 2
+
+
+def test_screening_quality_gates_reject_bad_images(client: TestClient, auth_headers: dict[str, str]):
+    cases = [
+        ("blurry.png", make_blurry_oral_film_png(), "blurry_image"),
+        ("dark.png", make_dark_oral_film_png(), "too_dark"),
+        ("empty.png", make_empty_background_png(), "film_not_detected"),
+        ("offcenter.png", make_offcenter_oral_film_png(), "misaligned_position"),
+    ]
+
+    for fname, raw, expected_issue in cases:
+        resp = client.post(
+            "/api/v1/screening/analyze",
+            headers=auth_headers,
+            files={"file": (fname, raw, "image/png")},
+            data={"source_type": "upload"},
+        )
+        assert resp.status_code == 200, f"Unexpected failure for {fname}: {resp.text}"
+        body = resp.json()
+        assert body["quality_passed"] is False, f"{fname} should have failed quality gate"
+        assert body["saved_to_history"] is False
+        assert body["analysis_id"] is None
+        assert body["rgb_mean"] is None
+        issue_codes = {i["code"] for i in body["quality_issues"]}
+        assert expected_issue in issue_codes, f"Expected {expected_issue} in {issue_codes} for {fname}"
+
+    # None of the failed quality gates were saved
+    overview = client.get("/api/v1/screening", headers=auth_headers).json()
+    assert len(overview["history"]) == 0
+
+
+def test_screening_rejects_invalid_file_bytes(client: TestClient, auth_headers: dict[str, str]):
+    resp = client.post(
+        "/api/v1/screening/analyze",
+        headers=auth_headers,
+        files={"file": ("fake.png", b"not-a-real-image-payload", "image/png")},
+        data={"source_type": "upload"},
+    )
+    assert resp.status_code == 400
+
+
+def test_screening_demo_sample_endpoint(client: TestClient, auth_headers: dict[str, str]):
+    ok_resp = client.post("/api/v1/screening/demo-sample?sample_kind=valid_shifted", headers=auth_headers)
+    assert ok_resp.status_code == 200
+    assert ok_resp.json()["quality_passed"] is True
+    assert ok_resp.json()["saved_to_history"] is True
+
+    bad_resp = client.post("/api/v1/screening/demo-sample?sample_kind=blurry", headers=auth_headers)
+    assert bad_resp.status_code == 200
+    assert bad_resp.json()["quality_passed"] is False
+    assert bad_resp.json()["saved_to_history"] is False

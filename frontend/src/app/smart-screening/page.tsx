@@ -1,0 +1,658 @@
+"use client";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
+import {
+  AlertTriangle,
+  Camera,
+  CheckCircle2,
+  FlaskConical,
+  RefreshCw,
+  SwitchCamera,
+  Upload,
+  XCircle,
+} from "lucide-react";
+import { apiClient } from "@/lib/api";
+import { useLanguage } from "@/lib/i18n";
+import type { ColorimetricResult, ScreeningOverview } from "@/lib/types";
+import { AppShell } from "@/components/AppShell";
+import { NonDiagnosticBanner, SimulationBadge } from "@/components/Badges";
+
+export default function SmartScreeningPage() {
+  const { lang, t } = useLanguage();
+  const [overview, setOverview] = useState<ScreeningOverview | null>(null);
+  const [result, setResult] = useState<ColorimetricResult | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Camera state
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
+  const [cameraError, setCameraError] = useState<string | null>(null);
+
+  const loadOverview = useCallback(async () => {
+    try {
+      const ov = await apiClient.getScreeningOverview();
+      setOverview(ov);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load Smart Screening");
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .getScreeningOverview()
+      .then((ov) => {
+        if (active) setOverview(ov);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : "Failed to load Smart Screening");
+      });
+    return () => {
+      active = false;
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((tr) => tr.stop());
+      }
+    };
+  }, []);
+
+  const stopCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((tr) => tr.stop());
+      streamRef.current = null;
+    }
+    setCameraActive(false);
+  };
+
+  const startCamera = async (mode: "environment" | "user" = facingMode) => {
+    setCameraError(null);
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setCameraError(
+        lang === "id"
+          ? "Browser atau perangkat ini tidak mendukung akses kamera langsung. Gunakan fitur Upload JPG/PNG."
+          : "Live camera access is unavailable in this browser. Please use JPG/PNG Upload."
+      );
+      return;
+    }
+    try {
+      stopCamera();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: mode }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setCameraActive(true);
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+      }
+    } catch {
+      setCameraError(
+        lang === "id"
+          ? "Izin kamera ditolak atau kamera tidak ditemukan. Anda tetap dapat mengunggah foto JPG/PNG."
+          : "Camera permission denied or camera unavailable. You can still upload a JPG/PNG image."
+      );
+    }
+  };
+
+  const captureFromCamera = async () => {
+    if (!videoRef.current || !canvasRef.current) return;
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    canvas.width = video.videoWidth || 640;
+    canvas.height = video.videoHeight || 480;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    canvas.toBlob(
+      async (blob) => {
+        if (!blob) return;
+        const file = new File([blob], "camera-capture.jpg", { type: "image/jpeg" });
+        await runImageAnalysis(file, "camera");
+      },
+      "image/jpeg",
+      0.92
+    );
+  };
+
+  const runImageAnalysis = async (file: File, sourceType: "camera" | "upload") => {
+    setAnalyzing(true);
+    setError(null);
+    try {
+      const res = await apiClient.analyzeScreeningImage(file, sourceType);
+      setResult(res);
+      if (res.saved_to_history) {
+        await loadOverview();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Analysis failed");
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await runImageAnalysis(file, "upload");
+    e.target.value = "";
+  };
+
+  const runDemoSample = async (
+    kind: "valid" | "valid_shifted" | "blurry" | "dark" | "empty" | "offcenter"
+  ) => {
+    setAnalyzing(true);
+    setError(null);
+    try {
+      const res = await apiClient.runScreeningDemoSample(kind);
+      setResult(res);
+      if (res.saved_to_history) {
+        await loadOverview();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sample test failed");
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const rgbToCss = (rgb?: { r: number; g: number; b: number } | null) =>
+    rgb ? `rgb(${Math.round(rgb.r)}, ${Math.round(rgb.g)}, ${Math.round(rgb.b)})` : "#E2ECEB";
+
+  return (
+    <AppShell
+      title={t.nav.smartScreening}
+      subtitle={
+        lang === "id"
+          ? "Analisis respons kolorimetri oral film berbasis OpenCV (RGB, HSV, CIELAB)"
+          : "OpenCV-powered oral film colorimetric analysis (RGB, HSV, CIELAB)"
+      }
+      showSimulationBadge
+    >
+      {error && (
+        <div role="alert" className="rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-4 py-3 text-sm font-medium text-[#B91C1C]">
+          {error}
+        </div>
+      )}
+
+      {/* Pre-Capture Photo Instructions */}
+      <section className="rounded-2xl border border-[#D4E4E3] bg-white p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-bold text-[#0B3B3C]">
+            {lang === "id"
+              ? "Panduan Pengambilan Foto Sebelum Analisis"
+              : "Pre-Capture Photo Standardization Guide"}
+          </h2>
+          <SimulationBadge />
+        </div>
+
+        <div className="mt-3 grid gap-3 md:grid-cols-3">
+          {(overview?.capture_guidelines || []).map((g) => (
+            <div key={g.key} className="rounded-xl border border-[#E2ECEB] bg-[#F5F9F9] p-3.5">
+              <h3 className="text-xs font-bold text-[#0B3B3C]">
+                {lang === "id" ? g.title_id : g.title_en}
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-[#355455]">
+                {lang === "id" ? g.desc_id : g.desc_en}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Camera Capture + File Upload + Prototype Samples */}
+      <div className="grid gap-6 lg:grid-cols-[1.05fr_0.95fr] lg:items-start">
+        <section className="rounded-2xl border border-[#D4E4E3] bg-white p-5 shadow-xs space-y-4">
+          <h2 className="text-lg font-bold text-[#0B3B3C]">
+            {lang === "id" ? "Ambil Foto atau Unggah Citra (JPG / PNG)" : "Capture Camera or Upload JPG / PNG"}
+          </h2>
+
+          {/* Camera Preview Area */}
+          <div className="relative overflow-hidden rounded-2xl border border-[#C6DCDC] bg-[#0B3B3C]/95">
+            {cameraActive ? (
+              <>
+                <video ref={videoRef} playsInline muted className="aspect-[4/3] w-full object-cover" />
+                {/* Alignment Guide Overlay */}
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <div className="h-[46%] w-[58%] rounded-xl border-2 border-dashed border-[#FDE68A] bg-transparent">
+                    <span className="m-2 inline-block rounded bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-[#FDE68A]">
+                      {lang === "id" ? "Posisikan Oral Film di Sini" : "Align Oral Film Here"}
+                    </span>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="flex aspect-[4/3] flex-col items-center justify-center p-6 text-center text-white">
+                <Camera className="h-10 w-10 text-[#34D399]" aria-hidden="true" />
+                <p className="mt-3 text-sm font-semibold">
+                  {lang === "id"
+                    ? "Kamera belum diaktifkan. Aktifkan kamera smartphone atau unggah foto."
+                    : "Camera is standby. Start camera preview or upload an image file."}
+                </p>
+              </div>
+            )}
+            <canvas ref={canvasRef} className="hidden" />
+          </div>
+
+          {cameraError && (
+            <div role="alert" className="rounded-xl border border-[#D4AF37] bg-[#FEF9E7] px-3.5 py-2.5 text-xs text-[#5C3F00]">
+              {cameraError}
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap">
+            {!cameraActive ? (
+              <button
+                type="button"
+                onClick={() => startCamera(facingMode)}
+                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B3B3C] px-4 text-sm font-bold text-white hover:bg-[#082D2E] sm:w-auto sm:flex-1"
+              >
+                <Camera className="h-4 w-4" aria-hidden="true" />
+                <span>{lang === "id" ? "Buka Kamera" : "Start Camera"}</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={captureFromCamera}
+                  disabled={analyzing}
+                  className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#047857] px-4 text-sm font-bold text-white hover:bg-[#065F46]"
+                >
+                  <Camera className="h-4 w-4" aria-hidden="true" />
+                  <span>{lang === "id" ? "Ambil Foto & Analisis" : "Capture & Analyze"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = facingMode === "environment" ? "user" : "environment";
+                    setFacingMode(next);
+                    startCamera(next);
+                  }}
+                  aria-label={lang === "id" ? "Ganti kamera" : "Switch camera"}
+                  className="inline-flex min-h-[46px] items-center justify-center rounded-xl border border-[#C6DCDC] px-3.5 text-sm font-semibold text-[#0B3B3C]"
+                >
+                  <SwitchCamera className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={stopCamera}
+                  className="inline-flex min-h-[46px] items-center justify-center rounded-xl border border-[#C6DCDC] px-3.5 text-sm font-semibold text-[#355455]"
+                >
+                  {lang === "id" ? "Tutup Kamera" : "Stop"}
+                </button>
+              </>
+            )}
+
+            <label className="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#047857] bg-[#ECFDF5] px-4 text-sm font-bold text-[#065F46] hover:bg-[#D1FAE5] sm:w-auto">
+              <Upload className="h-4 w-4" aria-hidden="true" />
+              <span>{lang === "id" ? "Unggah JPG / PNG" : "Upload JPG / PNG"}</span>
+              <input
+                type="file"
+                accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+                onChange={handleFileChange}
+                className="sr-only"
+              />
+            </label>
+          </div>
+
+          {/* Demo Prototype Test Triggers */}
+          <div className="rounded-xl border border-[#D4AF37] bg-[#FEF9E7] p-4">
+            <div className="flex items-center gap-2 text-xs font-bold text-[#704E00]">
+              <FlaskConical className="h-4 w-4" aria-hidden="true" />
+              <span>
+                {lang === "id"
+                  ? "Uji Simulasi OpenCV (Tanpa Film Fisik)"
+                  : "OpenCV Prototype Simulation Samples"}
+              </span>
+            </div>
+            <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => runDemoSample("valid")}
+                disabled={analyzing}
+                className="btn-press min-h-[44px] rounded-lg bg-[#047857] px-3 py-2 text-xs font-bold leading-snug text-white hover:bg-[#065F46]"
+              >
+                {lang === "id" ? "Sample Film Valid" : "Valid Film Sample"}
+              </button>
+              <button
+                type="button"
+                onClick={() => runDemoSample("valid_shifted")}
+                disabled={analyzing}
+                className="btn-press min-h-[44px] rounded-lg bg-[#0B3B3C] px-3 py-2 text-xs font-bold leading-snug text-white hover:bg-[#082D2E]"
+              >
+                {lang === "id" ? "Sample Film Pergeseran" : "Shifted Film Sample"}
+              </button>
+              <button
+                type="button"
+                onClick={() => runDemoSample("blurry")}
+                disabled={analyzing}
+                className="btn-press min-h-[44px] rounded-lg border border-[#C6DCDC] bg-white px-3 py-2 text-xs font-semibold leading-snug text-[#B91C1C] hover:bg-[#FEF2F2]"
+              >
+                {lang === "id" ? "Uji Tolak: Foto Buram" : "Test Reject: Blurry"}
+              </button>
+              <button
+                type="button"
+                onClick={() => runDemoSample("dark")}
+                disabled={analyzing}
+                className="btn-press min-h-[44px] rounded-lg border border-[#C6DCDC] bg-white px-3 py-2 text-xs font-semibold leading-snug text-[#B91C1C] hover:bg-[#FEF2F2]"
+              >
+                {lang === "id" ? "Uji Tolak: Terlalu Gelap" : "Test Reject: Too Dark"}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Analysis Output Panel */}
+        <section className="space-y-4 rounded-2xl border border-[#D4E4E3] bg-white p-5 shadow-xs lg:sticky lg:top-20">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold text-[#0B3B3C]">
+              {lang === "id" ? "Hasil Pemeriksaan Kualitas & Kolorimetri" : "Quality Check & Colorimetric Output"}
+            </h2>
+            {analyzing && (
+              <span className="text-xs font-semibold text-[#047857]">
+                {lang === "id" ? "Memproses dengan OpenCV..." : "Running OpenCV pipeline..."}
+              </span>
+            )}
+          </div>
+
+          {!result ? (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-[#D4E4E3] bg-[#F5F9F9] p-4 text-xs leading-relaxed text-[#355455]">
+                {lang === "id"
+                  ? "Ambil foto, unggah citra JPG/PNG, atau pilih Uji Simulasi OpenCV di panel kiri untuk memulai deteksi Region of Interest (ROI) otomatis."
+                  : "Capture a photo, upload a JPG/PNG image, or run an OpenCV simulation sample on the left to inspect automatic Region of Interest (ROI) detection."}
+              </div>
+
+              {overview && (
+                <div className="rounded-xl border border-[#D4AF37] bg-[#FEF9E7] p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#704E00]">
+                      {lang === "id" ? "Referensi Kalibrasi Baseline" : "Baseline Calibration Reference"}
+                    </span>
+                    <span className="font-mono-tabular rounded bg-white px-2 py-0.5 text-[11px] font-bold text-[#704E00]">
+                      {overview.calibration.code}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span
+                      className="h-9 w-9 shrink-0 rounded-lg border border-black/15"
+                      style={{ backgroundColor: rgbToCss(overview.calibration.baseline_rgb) }}
+                    />
+                    <div className="font-mono-tabular text-[11px] text-[#5C3F00]">
+                      <p>
+                        RGB ({overview.calibration.baseline_rgb.r}, {overview.calibration.baseline_rgb.g},{" "}
+                        {overview.calibration.baseline_rgb.b})
+                      </p>
+                      <p>
+                        CIELAB L* {overview.calibration.baseline_lab.l} · a*{" "}
+                        {overview.calibration.baseline_lab.a} · b*{" "}
+                        {overview.calibration.baseline_lab.b}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
+                <div className="rounded-xl border border-[#E2ECEB] bg-[#F5F9F9] p-2.5">
+                  <p className="font-bold text-[#0B3B3C]">Laplacian</p>
+                  <p className="text-[#4B696A]">{lang === "id" ? "Cek Ketajaman" : "Sharpness Gate"}</p>
+                </div>
+                <div className="rounded-xl border border-[#E2ECEB] bg-[#F5F9F9] p-2.5">
+                  <p className="font-bold text-[#0B3B3C]">Luminance</p>
+                  <p className="text-[#4B696A]">{lang === "id" ? "Cek Cahaya" : "Exposure Gate"}</p>
+                </div>
+                <div className="rounded-xl border border-[#E2ECEB] bg-[#F5F9F9] p-2.5">
+                  <p className="font-bold text-[#0B3B3C]">Contour ROI</p>
+                  <p className="text-[#4B696A]">{lang === "id" ? "Deteksi Film" : "Film Alignment"}</p>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div key={result.captured_at} className="animate-panel space-y-4" aria-live="polite">
+              {/* Quality Gate Banner */}
+              {result.quality_passed ? (
+                <div className="flex items-start gap-3 rounded-xl border border-[#6EE7B7] bg-[#ECFDF5] p-3.5 text-sm text-[#065F46]">
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+                  <div>
+                    <p className="font-bold">
+                      {lang === "id"
+                        ? "Kualitas Gambar Memenuhi Standar — ROI Oral Film Terdeteksi"
+                        : "Image Quality Passed — Oral Film ROI Detected"}
+                    </p>
+                    <p className="text-xs">
+                      {lang === "id"
+                        ? "Hasil otomatis tersimpan ke riwayat pengguna (Data Simulasi / Prototype)."
+                        : "Result automatically saved to user history (Simulation / Prototype Data)."}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  role="alert"
+                  className="space-y-2 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] p-4 text-sm text-[#B91C1C]"
+                >
+                  <div className="flex items-center gap-2 font-bold">
+                    <XCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {lang === "id"
+                        ? "Foto Tidak Memenuhi Standar — Silakan Ambil Gambar Ulang"
+                        : "Photo Failed Quality Standard — Please Retake Photo"}
+                    </span>
+                  </div>
+                  <ul className="list-disc space-y-1 pl-5 text-xs">
+                    {result.quality_issues.map((iss) => (
+                      <li key={iss.code}>{lang === "id" ? iss.message_id : iss.message_en}</li>
+                    ))}
+                  </ul>
+                  <button
+                    type="button"
+                    onClick={() => setResult(null)}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#B91C1C] px-3 text-xs font-bold text-white"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{lang === "id" ? "Ambil Ulang Foto" : "Retake Photo"}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Quality Metrics Strip */}
+              <div className="grid grid-cols-3 gap-2.5 text-center">
+                <div className="rounded-xl border border-[#E2ECEB] bg-[#F5F9F9] p-2.5">
+                  <p className="text-[11px] font-semibold text-[#355455]">
+                    {lang === "id" ? "Ketajaman" : "Sharpness"}
+                  </p>
+                  <p className="font-mono-tabular text-sm font-bold text-[#0B3B3C]">
+                    {result.sharpness_score}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#E2ECEB] bg-[#F5F9F9] p-2.5">
+                  <p className="text-[11px] font-semibold text-[#355455]">
+                    {lang === "id" ? "Pencahayaan" : "Lighting"}
+                  </p>
+                  <p className="font-mono-tabular text-sm font-bold text-[#0B3B3C]">
+                    {result.lighting_score}%
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#E2ECEB] bg-[#F5F9F9] p-2.5">
+                  <p className="text-[11px] font-semibold text-[#355455]">
+                    {lang === "id" ? "Posisi ROI" : "ROI Position"}
+                  </p>
+                  <p className="font-mono-tabular text-sm font-bold text-[#0B3B3C]">
+                    {result.film_detected ? `${result.position_score}%` : "N/A"}
+                  </p>
+                </div>
+              </div>
+
+              {/* Annotated ROI Preview */}
+              {result.annotated_preview_base64 && (
+                <div className="overflow-hidden rounded-xl border border-[#D4E4E3] bg-[#F5F9F9] p-2">
+                  <Image
+                    src={result.annotated_preview_base64}
+                    alt={
+                      lang === "id"
+                        ? "Pratinjau deteksi Region of Interest (ROI) OpenCV pada oral film"
+                        : "OpenCV Region of Interest (ROI) detection preview on oral film"
+                    }
+                    width={540}
+                    height={405}
+                    unoptimized
+                    className="mx-auto max-h-56 w-auto rounded-lg object-contain"
+                  />
+                </div>
+              )}
+
+              {/* Passed Colorimetric Readout */}
+              {result.quality_passed && result.rgb_mean && result.hsv_mean && result.lab_mean && (
+                <div className="space-y-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-xl border border-[#D4AF37] bg-[#FEF9E7] p-3.5">
+                      <p className="text-xs font-semibold text-[#704E00]">
+                        {lang === "id" ? "Perbandingan Baseline vs Sampel" : "Baseline vs Sample Swatch"}
+                      </p>
+                      <div className="mt-2 flex items-center gap-3">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="h-7 w-7 rounded-lg border border-black/20"
+                            style={{
+                              backgroundColor: rgbToCss(result.baseline_comparison?.baseline_rgb),
+                            }}
+                          />
+                          <span className="text-xs font-medium text-[#5C3F00]">Baseline</span>
+                        </div>
+                        <span className="text-xs font-bold text-[#704E00]">-&gt;</span>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="h-7 w-7 rounded-lg border border-black/20"
+                            style={{ backgroundColor: rgbToCss(result.rgb_mean) }}
+                          />
+                          <span className="text-xs font-medium text-[#5C3F00]">
+                            {lang === "id" ? "Hasil" : "Sample"}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[#E2ECEB] bg-[#F5F9F9] p-3.5">
+                      <p className="text-xs font-semibold text-[#355455]">
+                        {lang === "id" ? "Perubahan Intensitas & ΔE2000" : "Intensity Change & ΔE2000"}
+                      </p>
+                      <p className="font-mono-tabular mt-1 text-xl font-bold text-[#0B3B3C]">
+                        {result.intensity_change_pct}% · ΔE {result.delta_e_2000}
+                      </p>
+                      <p className="font-mono-tabular text-[11px] text-[#4B696A]">
+                        ΔE76: {result.delta_e_76} · AuNP Shift: {result.aunp_shift_index}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-2.5 sm:grid-cols-3 text-xs">
+                    <div className="rounded-xl border border-[#E2ECEB] p-3">
+                      <p className="font-bold text-[#0B3B3C]">RGB Mean</p>
+                      <p className="font-mono-tabular mt-1 text-[#355455]">
+                        R: {result.rgb_mean.r}
+                        <br />
+                        G: {result.rgb_mean.g}
+                        <br />
+                        B: {result.rgb_mean.b}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E2ECEB] p-3">
+                      <p className="font-bold text-[#0B3B3C]">HSV Mean</p>
+                      <p className="font-mono-tabular mt-1 text-[#355455]">
+                        H: {result.hsv_mean.h}°
+                        <br />
+                        S: {result.hsv_mean.s}%
+                        <br />
+                        V: {result.hsv_mean.v}%
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E2ECEB] p-3">
+                      <p className="font-bold text-[#0B3B3C]">CIELAB Mean</p>
+                      <p className="font-mono-tabular mt-1 text-[#355455]">
+                        L*: {result.lab_mean.l}
+                        <br />
+                        a*: {result.lab_mean.a}
+                        <br />
+                        b*: {result.lab_mean.b}
+                      </p>
+                    </div>
+                  </div>
+
+                  <NonDiagnosticBanner
+                    tone="amber"
+                    message={
+                      lang === "id" ? result.non_diagnostic_notice_id : result.non_diagnostic_notice_en
+                    }
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* History List */}
+      {overview && overview.history.length > 0 && (
+        <section className="rounded-2xl border border-[#D4E4E3] bg-white p-5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold text-[#0B3B3C]">
+              {lang === "id" ? "Riwayat Pembacaan Kolorimetri" : "Colorimetric Analysis History"}
+            </h2>
+            <SimulationBadge />
+          </div>
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full min-w-[600px] text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#D4E4E3] text-[#355455]">
+                  <th className="py-2.5 pr-3">{lang === "id" ? "Waktu" : "Timestamp"}</th>
+                  <th className="py-2.5 pr-3">{lang === "id" ? "Sumber" : "Source"}</th>
+                  <th className="py-2.5 pr-3">RGB</th>
+                  <th className="py-2.5 pr-3">CIELAB (L*a*b*)</th>
+                  <th className="py-2.5 pr-3">ΔE2000</th>
+                  <th className="py-2.5">{lang === "id" ? "Perubahan" : "Shift %"}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2ECEB]">
+                {overview.history.slice(0, 8).map((item) => (
+                  <tr key={item.id} className="text-[#0C2627]">
+                    <td className="font-mono-tabular py-2.5 pr-3">
+                      {item.captured_at.slice(0, 16).replace("T", " ")}
+                    </td>
+                    <td className="py-2.5 pr-3 font-semibold">{item.source_type}</td>
+                    <td className="font-mono-tabular py-2.5 pr-3">
+                      {Math.round(item.rgb_mean.r)}, {Math.round(item.rgb_mean.g)},{" "}
+                      {Math.round(item.rgb_mean.b)}
+                    </td>
+                    <td className="font-mono-tabular py-2.5 pr-3">
+                      {item.lab_mean.l}, {item.lab_mean.a}, {item.lab_mean.b}
+                    </td>
+                    <td className="font-mono-tabular py-2.5 pr-3 font-bold text-[#704E00]">
+                      {item.delta_e_2000}
+                    </td>
+                    <td className="font-mono-tabular py-2.5 font-bold text-[#0B3B3C]">
+                      {item.intensity_change_pct}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 flex items-center gap-1.5 text-xs text-[#5C3F00]">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[#8A6100]" aria-hidden="true" />
+            <span>
+              {lang === "id"
+                ? overview.non_diagnostic_notice_id
+                : overview.non_diagnostic_notice_en}
+            </span>
+          </p>
+        </section>
+      )}
+    </AppShell>
+  );
+}

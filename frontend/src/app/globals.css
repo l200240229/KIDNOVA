@@ -1,0 +1,195 @@
+@import "tailwindcss";
+
+:root {
+  --bg-page: #f5f9f9;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eaf3f2;
+  --ink-primary: #0c2627;
+  --ink-secondary: #355455;
+  --ink-muted: #4b696a;
+  --teal-deep: #0b3b3c;
+  --teal-mid: #0f5254;
+  --emerald-primary: #047857;
+  --emerald-hover: #065f46;
+  --emerald-soft: #ecfdf5;
+  --gold-accent: #c89b3c;
+  --gold-ink: #704e00;
+  --gold-soft: #fef9e7;
+  --border-subtle: #d4e4e3;
+  --danger-ink: #b91c1c;
+  --danger-soft: #fef2f2;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--bg-page);
+    color: var(--ink-primary);
+  }
+
+  body {
+    font-family: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-page);
+    color: var(--ink-primary);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+    transition-duration: 180ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  button:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 3px solid #047857;
+    outline-offset: 2px;
+  }
+}
+
+.font-mono-tabular {
+  font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes kidnova-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kidnova-panel {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kidnova-modal {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kidnova-drawer {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kidnova-soft-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  70% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+}
+
+@keyframes kidnova-draw-line {
+  from {
+    stroke-dashoffset: 1200;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-enter {
+  animation: kidnova-enter 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-enter-delay-1 {
+  animation: kidnova-enter 360ms cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
+}
+
+.animate-enter-delay-2 {
+  animation: kidnova-enter 360ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+.animate-enter-delay-3 {
+  animation: kidnova-enter 360ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+}
+
+.animate-panel {
+  animation: kidnova-panel 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-modal {
+  animation: kidnova-modal 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-drawer {
+  animation: kidnova-drawer 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-soft-pulse {
+  animation: kidnova-soft-pulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.animate-draw-line {
+  stroke-dasharray: 1200;
+  animation: kidnova-draw-line 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.card-interactive {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms ease,
+    border-color 220ms ease;
+}
+
+.card-interactive:hover {
+  transform: translate3d(0, -2px, 0);
+  box-shadow: 0 10px 24px -10px rgba(11, 59, 60, 0.14);
+}
+
+.btn-press {
+  transition: transform 120ms ease, background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.btn-press:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
