@@ -17,13 +17,23 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+const siteUrl =
+  process.env.NEXT_PUBLIC_SITE_URL ||
+  (process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : "https://kidnova-sigma.vercel.app");
+
+const siteTitle = "KIDNOVA | Responsive Oral Film, Protect Your Kidney";
+const siteDescription =
+  "Platform kesehatan digital terintegrasi untuk pendampingan penggunaan Responsive Oral Film berbasis Green-Synthesis Gold Nanoparticles (Moringa oleifera & Curcuma longa), analisis kolorimetri OpenCV, dan skrining faktor risiko awal Diabetic Kidney Disease.";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: {
-    default: "KIDNOVA | Responsive Oral Film, Protect Your Kidney",
+    default: siteTitle,
     template: "%s | KIDNOVA",
   },
-  description:
-    "Platform kesehatan digital terintegrasi untuk pendampingan penggunaan Responsive Oral Film berbasis Green-Synthesis Gold Nanoparticles (Moringa oleifera & Curcuma longa), analisis kolorimetri OpenCV, dan skrining faktor risiko awal Diabetic Kidney Disease.",
+  description: siteDescription,
   keywords: [
     "KIDNOVA",
     "Diabetic Kidney Disease",
@@ -34,6 +44,32 @@ export const metadata: Metadata = {
     "Colorimetric Screening",
     "Digital Healthcare",
   ],
+  icons: {
+    icon: "/icon.png",
+    apple: "/icon.png",
+  },
+  openGraph: {
+    type: "website",
+    locale: "id_ID",
+    url: "/",
+    siteName: "KIDNOVA",
+    title: siteTitle,
+    description: siteDescription,
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "KIDNOVA — Responsive Oral Film, Protect Your Kidney",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: siteTitle,
+    description: siteDescription,
+    images: ["/og-image.png"],
+  },
 };
 
 export const viewport: Viewport = {
