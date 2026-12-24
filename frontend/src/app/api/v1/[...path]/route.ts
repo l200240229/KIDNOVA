@@ -7,7 +7,7 @@ async function proxyRequest(
   context: { params: Promise<{ path: string[] }> }
 ) {
   const { path } = await context.params;
-  const backendOrigin = process.env.BACKEND_INTERNAL_URL || "http://127.0.0.1:8000";
+  const backendOrigin = (process.env.BACKEND_INTERNAL_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
   const targetUrl = `${backendOrigin}/api/v1/${path.join("/")}${req.nextUrl.search}`;
 
   const headers = new Headers();
