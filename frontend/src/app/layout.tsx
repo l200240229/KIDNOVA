@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { LanguageProvider } from "@/lib/i18n";
+import { SplashScreen } from "@/components/SplashScreen";
 
 const plusJakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -93,7 +94,10 @@ export default function RootLayout({
         >
           Lewati ke konten utama
         </a>
-        <LanguageProvider>{children}</LanguageProvider>
+        <LanguageProvider>
+          <SplashScreen />
+          {children}
+        </LanguageProvider>
       </body>
     </html>
   );
