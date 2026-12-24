@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -11,8 +12,18 @@ from app.core.config import get_settings
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    # Note: In PostgreSQL environments where DATABASE_URL is configured,
-    # run `python -m app.db.init_db` or `scripts/setup_postgres.ps1` to initialize tables.
+    settings = get_settings()
+    if os.getenv("VERCEL") or settings.app_env == "production":
+        from app.db.init_db import init_schema, seed_demo_user
+        from app.db.session import SessionLocal
+
+        init_schema()
+        db = SessionLocal()
+        try:
+            seed_demo_user(db)
+            db.commit()
+        finally:
+            db.close()
     yield
 
 
