@@ -60,51 +60,83 @@ export default function SmartScreeningPage() {
     };
   }, []);
 
-  const stopCamera = () => {
+  const stopCamera = useCallback(() => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((tr) => tr.stop());
       streamRef.current = null;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
     setCameraActive(false);
-  };
+  }, []);
+
+  // Attach MediaStream once <video> is mounted when cameraActive flips to true
+  useEffect(() => {
+    if (!cameraActive || !streamRef.current || !videoRef.current) return;
+    const video = videoRef.current;
+    if (video.srcObject !== streamRef.current) {
+      video.srcObject = streamRef.current;
+    }
+    video.play().catch(() => {
+      // Autoplay with muted+playsInline may settle on loadedmetadata
+    });
+  }, [cameraActive]);
 
   const startCamera = async (mode: "environment" | "user" = facingMode) => {
     setCameraError(null);
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setCameraError(
         lang === "id"
-          ? "Browser atau perangkat ini tidak mendukung akses kamera langsung. Gunakan fitur Upload JPG/PNG."
-          : "Live camera access is unavailable in this browser. Please use JPG/PNG Upload."
+          ? "Browser atau perangkat ini tidak mendukung akses kamera langsung (atau belum memakai HTTPS). Gunakan fitur Unggah JPG/PNG."
+          : "Live camera access is unavailable in this browser (or requires HTTPS). Please use JPG/PNG Upload."
       );
       return;
     }
     try {
       stopCamera();
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: mode }, width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false,
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: mode }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
+      } catch {
+        // Fallback for devices/webcams that reject resolution or facingMode constraints
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false,
+        });
+      }
       streamRef.current = stream;
       setCameraActive(true);
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
-    } catch {
-      setCameraError(
-        lang === "id"
-          ? "Izin kamera ditolak atau kamera tidak ditemukan. Anda tetap dapat mengunggah foto JPG/PNG."
-          : "Camera permission denied or camera unavailable. You can still upload a JPG/PNG image."
-      );
+    } catch (err) {
+      const msg =
+        err instanceof DOMException && err.name === "NotAllowedError"
+          ? lang === "id"
+            ? "Izin kamera ditolak oleh browser. Aktifkan izin kamera pada ikon gembok di address bar, atau unggah foto JPG/PNG."
+            : "Camera permission was denied. Allow camera access in your browser settings, or upload a JPG/PNG image."
+          : lang === "id"
+          ? "Kamera tidak ditemukan atau sedang dipakai aplikasi lain. Anda tetap dapat mengunggah foto JPG/PNG."
+          : "Camera unavailable or in use by another app. You can still upload a JPG/PNG image.";
+      setCameraError(msg);
     }
   };
 
   const captureFromCamera = async () => {
     if (!videoRef.current || !canvasRef.current) return;
     const video = videoRef.current;
+    if (video.videoWidth === 0 || video.videoHeight === 0) {
+      setCameraError(
+        lang === "id"
+          ? "Pratinjau kamera belum siap. Tunggu 1 detik hingga gambar kamera tampil lalu coba lagi."
+          : "Camera feed is still initializing. Wait a second until video appears and try again."
+      );
+      return;
+    }
     const canvas = canvasRef.current;
-    canvas.width = video.videoWidth || 640;
-    canvas.height = video.videoHeight || 480;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -216,7 +248,13 @@ export default function SmartScreeningPage() {
           <div className="relative overflow-hidden rounded-2xl border border-[#C6DCDC] bg-[#0B3B3C]/95">
             {cameraActive ? (
               <>
-                <video ref={videoRef} playsInline muted className="aspect-[4/3] w-full object-cover" />
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="aspect-[4/3] w-full object-cover"
+                />
                 {/* Alignment Guide Overlay */}
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <div className="h-[46%] w-[58%] rounded-xl border-2 border-dashed border-[#FDE68A] bg-transparent">
