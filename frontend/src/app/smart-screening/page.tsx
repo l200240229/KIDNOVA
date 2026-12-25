@@ -374,6 +374,66 @@ export default function SmartScreeningPage() {
   const rgbToCss = (rgb?: { r: number; g: number; b: number } | null) =>
     rgb ? `rgb(${Math.round(rgb.r)}, ${Math.round(rgb.g)}, ${Math.round(rgb.b)})` : "#E2ECEB";
 
+  const getMetricRating = (
+    value: number,
+    kind: "sharpness" | "lighting" | "position"
+  ): { label: string; toneClass: string } => {
+    if (kind === "sharpness") {
+      if (value >= 120) return { label: lang === "id" ? "Sangat Baik" : "Excellent", toneClass: "bg-[#ECFDF5] text-[#065F46]" };
+      if (value >= 70) return { label: lang === "id" ? "Baik" : "Good", toneClass: "bg-[#EAF3F2] text-[#0B3B3C]" };
+      return { label: lang === "id" ? "Kurang (Buram)" : "Poor (Blurry)", toneClass: "bg-[#FEF2F2] text-[#B91C1C]" };
+    }
+    if (kind === "lighting") {
+      if (value >= 80) return { label: lang === "id" ? "Baik" : "Good", toneClass: "bg-[#ECFDF5] text-[#065F46]" };
+      if (value >= 55) return { label: lang === "id" ? "Cukup" : "Fair", toneClass: "bg-[#FEF9E7] text-[#704E00]" };
+      return { label: lang === "id" ? "Kurang" : "Poor", toneClass: "bg-[#FEF2F2] text-[#B91C1C]" };
+    }
+    if (value >= 70) return { label: lang === "id" ? "Baik (Tepat)" : "Good (Centered)", toneClass: "bg-[#ECFDF5] text-[#065F46]" };
+    if (value >= 45) return { label: lang === "id" ? "Cukup" : "Fair", toneClass: "bg-[#FEF9E7] text-[#704E00]" };
+    return { label: lang === "id" ? "Kurang Pas" : "Poor", toneClass: "bg-[#FEF2F2] text-[#B91C1C]" };
+  };
+
+  const getColorSummary = (pct: number) => {
+    if (pct < 15) {
+      return {
+        level: lang === "id" ? "Stabil (Perubahan Sangat Kecil)" : "Stable (Minimal Shift)",
+        badgeClass: "bg-[#ECFDF5] text-[#065F46] border-[#6EE7B7]",
+        desc:
+          lang === "id"
+            ? "Warna oral film masih hampir sama dengan warna dasar awal."
+            : "The oral film color remains very close to the initial baseline.",
+      };
+    }
+    if (pct < 40) {
+      return {
+        level: lang === "id" ? "Perubahan Ringan – Sedang" : "Mild – Moderate Shift",
+        badgeClass: "bg-[#EAF3F2] text-[#0B3B3C] border-[#B8D8D6]",
+        desc:
+          lang === "id"
+            ? "Terlihat sedikit perubahan warna ringan hingga sedang dibanding kondisi awal."
+            : "A mild to moderate color shift is visible compared with baseline.",
+      };
+    }
+    if (pct < 70) {
+      return {
+        level: lang === "id" ? "Perubahan Cukup Jelas" : "Noticeable Color Shift",
+        badgeClass: "bg-[#FEF9E7] text-[#704E00] border-[#D4AF37]",
+        desc:
+          lang === "id"
+            ? "Perubahan warna pada area oral film terlihat cukup jelas dibanding warna awal."
+            : "A clear color change is visible on the oral film relative to baseline.",
+      };
+    }
+    return {
+      level: lang === "id" ? "Perubahan Warna Tinggi" : "Strong Color Shift",
+      badgeClass: "bg-[#FEF3C7] text-[#78350F] border-[#D4AF37]",
+      desc:
+        lang === "id"
+          ? "Warna oral film berubah kuat dibanding warna dasar awal (hanya indikator visual simulasi)."
+          : "Strong color shift compared with baseline (simulation visual indicator only).",
+    };
+  };
+
   return (
     <AppShell
       title={t.nav.smartScreening}
@@ -777,7 +837,7 @@ export default function SmartScreeningPage() {
                 </div>
               )}
 
-              {/* Quality Metrics Strip */}
+              {/* Quality Metrics Strip with layperson rating */}
               <div className="grid grid-cols-3 gap-2.5 text-center">
                 <div className="rounded-xl border border-[#E2ECEB] bg-[#F5F9F9] p-2.5">
                   <p className="text-[11px] font-semibold text-[#355455]">
@@ -786,6 +846,13 @@ export default function SmartScreeningPage() {
                   <p className="font-mono-tabular text-sm font-bold text-[#0B3B3C]">
                     {result.sharpness_score}
                   </p>
+                  <span
+                    className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      getMetricRating(result.sharpness_score, "sharpness").toneClass
+                    }`}
+                  >
+                    {getMetricRating(result.sharpness_score, "sharpness").label}
+                  </span>
                 </div>
                 <div className="rounded-xl border border-[#E2ECEB] bg-[#F5F9F9] p-2.5">
                   <p className="text-[11px] font-semibold text-[#355455]">
@@ -794,6 +861,13 @@ export default function SmartScreeningPage() {
                   <p className="font-mono-tabular text-sm font-bold text-[#0B3B3C]">
                     {result.lighting_score}%
                   </p>
+                  <span
+                    className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      getMetricRating(result.lighting_score, "lighting").toneClass
+                    }`}
+                  >
+                    {getMetricRating(result.lighting_score, "lighting").label}
+                  </span>
                 </div>
                 <div className="rounded-xl border border-[#E2ECEB] bg-[#F5F9F9] p-2.5">
                   <p className="text-[11px] font-semibold text-[#355455]">
@@ -802,8 +876,47 @@ export default function SmartScreeningPage() {
                   <p className="font-mono-tabular text-sm font-bold text-[#0B3B3C]">
                     {result.film_detected ? `${result.position_score}%` : "N/A"}
                   </p>
+                  <span
+                    className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      result.film_detected
+                        ? getMetricRating(result.position_score, "position").toneClass
+                        : "bg-[#FEF2F2] text-[#B91C1C]"
+                    }`}
+                  >
+                    {result.film_detected
+                      ? getMetricRating(result.position_score, "position").label
+                      : lang === "id"
+                      ? "Tidak Terdeteksi"
+                      : "Not Detected"}
+                  </span>
                 </div>
               </div>
+
+              {/* Layperson-Friendly Summary Card */}
+              {result.quality_passed && result.intensity_change_pct !== null && (
+                <div className="rounded-xl border border-[#B8D8D6] bg-[#F4F9F8] p-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#0B3B3C]">
+                      {lang === "id" ? "Ringkasan Mudah Dipahami" : "Plain-Language Summary"}
+                    </span>
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                        getColorSummary(result.intensity_change_pct).badgeClass
+                      }`}
+                    >
+                      {getColorSummary(result.intensity_change_pct).level}
+                    </span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-[#2C4A4B]">
+                    {getColorSummary(result.intensity_change_pct).desc}
+                  </p>
+                  <p className="text-[11px] leading-relaxed text-[#4B696A]">
+                    {lang === "id"
+                      ? "Kualitas foto dinyatakan Baik dan hasil pembacaan warna tersimpan otomatis di My Progress. Ringkasan ini hanya menjelaskan perubahan warna film (simulasi), bukan diagnosis kondisi ginjal."
+                      : "Photo quality passed and the reading is saved to My Progress. This summary only describes simulated film color change, not a kidney diagnosis."}
+                  </p>
+                </div>
+              )}
 
               {/* Annotated ROI Preview */}
               {result.annotated_preview_base64 && (
