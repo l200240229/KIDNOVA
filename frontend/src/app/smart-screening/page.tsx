@@ -259,7 +259,7 @@ export default function SmartScreeningPage() {
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <div className="h-[46%] w-[58%] rounded-xl border-2 border-dashed border-[#FDE68A] bg-transparent">
                     <span className="m-2 inline-block rounded bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-[#FDE68A]">
-                      {lang === "id" ? "Posisikan Oral Film di Sini" : "Align Oral Film Here"}
+                      {lang === "id" ? "Posisikan Lidah / Oral Film di Sini" : "Align Tongue / Oral Film Here"}
                     </span>
                   </div>
                 </div>

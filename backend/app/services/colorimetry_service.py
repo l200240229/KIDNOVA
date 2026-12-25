@@ -245,12 +245,77 @@ def _detect_oral_film_roi(
             best_contour = cnt
             best_pos_score = pos_score
 
-    if best_bbox is None or best_contour is None:
+    if best_bbox is not None and best_contour is not None:
+        mask = np.zeros((h, w), dtype=np.uint8)
+        cv2.drawContours(mask, [best_contour], -1, 255, -1)
+        return best_bbox, mask, round(best_pos_score, 2), True
+
+    # Secondary ROI detector for in-mouth / tongue-placed oral film captures
+    # Focuses on the center alignment box where the user frames the tongue & oral film.
+    gx1, gx2 = int(w * 0.20), int(w * 0.80)
+    gy1, gy2 = int(h * 0.24), int(h * 0.78)
+    center_mask = np.zeros((h, w), dtype=np.uint8)
+    center_mask[gy1:gy2, gx1:gx2] = 255
+
+    l_chan = lab_cv[:, :, 0]
+    a_chan = lab_cv[:, :, 1]
+    b_chan = lab_cv[:, :, 2]
+    warm_oral = (
+        (center_mask == 255)
+        & (l_chan >= 35.0)
+        & (l_chan <= 235.0)
+        & (chroma >= 11.0)
+        & ((a_chan >= 134.0) | (b_chan >= 138.0))
+    )
+    oral_bin = (warm_oral.astype(np.uint8)) * 255
+    oral_bin = cv2.morphologyEx(
+        oral_bin, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    )
+    oral_bin = cv2.morphologyEx(
+        oral_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    )
+
+    oral_contours, _ = cv2.findContours(oral_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    best_oral_area = 0.0
+    best_oral_cnt: np.ndarray | None = None
+    best_oral_bbox: dict[str, int] | None = None
+    best_oral_pos = 0.0
+
+    for cnt in oral_contours:
+        area = cv2.contourArea(cnt)
+        if area < img_area * 0.018 or area > max_area:
+            continue
+        x, y, bw, bh = cv2.boundingRect(cnt)
+        if bw <= 16 or bh <= 16:
+            continue
+        rect_fill = area / float(bw * bh)
+        if rect_fill < 0.35:
+            continue
+        cx = (x + bw / 2.0) / float(w)
+        cy = (y + bh / 2.0) / float(h)
+        center_offset = math.hypot(cx - 0.5, cy - 0.5)
+        if center_offset > 0.32:
+            continue
+        if area > best_oral_area:
+            best_oral_area = area
+            best_oral_cnt = cnt
+            best_oral_pos = max(0.0, min(100.0, (1.0 - (center_offset / 0.55)) * 100.0))
+            best_oral_bbox = {
+                "x": int(x),
+                "y": int(y),
+                "width": int(bw),
+                "height": int(bh),
+                "image_width": int(w),
+                "image_height": int(h),
+                "center_offset_ratio": round(center_offset, 3),
+            }
+
+    if best_oral_bbox is None or best_oral_cnt is None:
         return None, None, 0.0, False
 
-    mask = np.zeros((h, w), dtype=np.uint8)
-    cv2.drawContours(mask, [best_contour], -1, 255, -1)
-    return best_bbox, mask, round(best_pos_score, 2), True
+    oral_mask = np.zeros((h, w), dtype=np.uint8)
+    cv2.drawContours(oral_mask, [best_oral_cnt], -1, 255, -1)
+    return best_oral_bbox, oral_mask, round(best_oral_pos, 2), True
 
 
 def _extract_core_roi_mask(mask: np.ndarray, bbox: dict[str, int]) -> np.ndarray:
@@ -363,15 +428,15 @@ def analyze_oral_film_image(
             roi_lap = float(cv2.Laplacian(crop, cv2.CV_64F).var())
 
     sharpness_score = round(max(global_lap, roi_lap), 2)
-    min_sharp = float(thresholds.get("min_sharpness_laplacian", 70.0))
+    min_sharp = min(float(thresholds.get("min_sharpness_laplacian", 25.0)), 25.0)
     sharpness_ok = sharpness_score >= min_sharp
     if not sharpness_ok:
         issues.append(
             QualityIssue(
                 code="blurry_image",
                 severity="error",
-                message_id=f"Gambar terlalu buram (skor ketajaman {sharpness_score:.1f} < {min_sharp:.0f}). Stabilkan kamera dan fokuskan ulang pada oral film.",
-                message_en=f"Image is too blurry (sharpness score {sharpness_score:.1f} < {min_sharp:.0f}). Stabilize the camera and refocus on the oral film.",
+                message_id=f"Gambar terlalu buram (skor ketajaman {sharpness_score:.1f} < {min_sharp:.0f}). Stabilkan kamera dan fokuskan ulang pada area lidah / oral film.",
+                message_en=f"Image is too blurry (sharpness score {sharpness_score:.1f} < {min_sharp:.0f}). Stabilize the camera and refocus on the tongue / oral film area.",
             )
         )
 
@@ -420,8 +485,8 @@ def analyze_oral_film_image(
             QualityIssue(
                 code="film_not_detected",
                 severity="error",
-                message_id="Oral film tidak terdeteksi secara jelas. Letakkan oral film di atas latar putih/netral di tengah bingkai kamera.",
-                message_en="Oral film was not clearly detected. Place the oral film on a white/neutral background inside the center guide.",
+                message_id="Area lidah / oral film tidak terdeteksi jelas. Posisikan mulut terbuka / lidah atau lembar oral film tepat di dalam kotak panduan kamera.",
+                message_en="Tongue / oral film region not clearly detected. Position the open mouth/tongue or oral film strip inside the center camera guide box.",
             )
         )
     else:

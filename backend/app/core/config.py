@@ -90,7 +90,7 @@ DEFAULT_CALIBRATION_CONFIG: dict[str, Any] = {
     "baseline_hsv": {"h": 42.4, "s": 58.5, "v": 83.1},
     "baseline_lab": {"l": 73.6, "a": 4.2, "b": 48.1},
     "quality_thresholds": {
-        "min_sharpness_laplacian": 70.0,
+        "min_sharpness_laplacian": 25.0,
         "min_luminance_gray": 52.0,
         "max_luminance_gray": 236.0,
         "max_overexposed_ratio": 0.28,

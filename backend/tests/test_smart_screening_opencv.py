@@ -116,3 +116,34 @@ def test_screening_demo_sample_endpoint(client: TestClient, auth_headers: dict[s
     assert bad_resp.status_code == 200
     assert bad_resp.json()["quality_passed"] is False
     assert bad_resp.json()["saved_to_history"] is False
+
+
+def test_screening_in_mouth_tongue_oral_film(client: TestClient, auth_headers: dict[str, str]):
+    """In-mouth / tongue-placed oral film capture with room/shirt background should pass."""
+    rng = np.random.default_rng(99)
+    # Simulated room/shirt background with moderate texture (not uniform white card)
+    img = np.full((480, 640, 3), (125, 130, 140), dtype=np.uint8)
+    img[:260, :] = (165, 170, 175)
+    img[320:, :] = (55, 60, 72)
+    noise = rng.integers(-8, 9, size=img.shape, dtype=np.int16)
+    img = np.clip(img.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+
+    # Dark oral cavity + warm pink/amber tongue/oral-film region centered inside guide box
+    cv2.ellipse(img, (320, 255), (85, 62), 0, 0, 360, (48, 42, 68), -1)
+    cv2.ellipse(img, (320, 268), (56, 46), 0, 0, 360, (118, 128, 198), -1)
+
+    ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+    assert ok
+
+    resp = client.post(
+        "/api/v1/screening/analyze",
+        headers=auth_headers,
+        files={"file": ("tongue_oral_film.jpg", buf.tobytes(), "image/jpeg")},
+        data={"source_type": "camera"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["quality_passed"] is True, f"Expected tongue ROI pass, got issues: {body['quality_issues']}"
+    assert body["film_detected"] is True
+    assert body["saved_to_history"] is True
+    assert body["roi_bbox"] is not None
