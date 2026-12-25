@@ -28,11 +28,26 @@ export default function SmartScreeningPage() {
   // Camera state
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const trackerCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const resultsRef = useRef<HTMLElement | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [captureRejectedMsg, setCaptureRejectedMsg] = useState<string | null>(null);
+  const [oralTrack, setOralTrack] = useState<{
+    detected: boolean;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }>({
+    detected: false,
+    x: 0.27,
+    y: 0.34,
+    width: 0.46,
+    height: 0.32,
+  });
 
   const loadOverview = useCallback(async () => {
     try {
@@ -70,6 +85,8 @@ export default function SmartScreeningPage() {
       videoRef.current.srcObject = null;
     }
     setCameraActive(false);
+    setOralTrack({ detected: false, x: 0.27, y: 0.34, width: 0.46, height: 0.32 });
+    setCaptureRejectedMsg(null);
   }, []);
 
   // Attach MediaStream once <video> is mounted when cameraActive flips to true
@@ -82,6 +99,135 @@ export default function SmartScreeningPage() {
     video.play().catch(() => {
       // Autoplay with muted+playsInline may settle on loadedmetadata
     });
+  }, [cameraActive]);
+
+  // Real-time mouth & tongue auto-detector on live camera stream
+  useEffect(() => {
+    if (!cameraActive) {
+      return;
+    }
+
+    const sampleW = 160;
+    const sampleH = 120;
+    const timer = window.setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.videoWidth === 0 || video.videoHeight === 0) return;
+
+      let tCanvas = trackerCanvasRef.current;
+      if (!tCanvas) {
+        tCanvas = document.createElement("canvas");
+        tCanvas.width = sampleW;
+        tCanvas.height = sampleH;
+        trackerCanvasRef.current = tCanvas;
+      }
+      const tCtx = tCanvas.getContext("2d", { willReadFrequently: true });
+      if (!tCtx) return;
+
+      tCtx.drawImage(video, 0, 0, sampleW, sampleH);
+      const { data } = tCtx.getImageData(0, 0, sampleW, sampleH);
+
+      // Scan central 72% x 72% region for dark oral cavity + warm tongue/oral film pixels
+      const xMin = Math.floor(sampleW * 0.14);
+      const xMax = Math.ceil(sampleW * 0.86);
+      const yMin = Math.floor(sampleH * 0.14);
+      const yMax = Math.ceil(sampleH * 0.86);
+
+      const darkMask = new Uint8Array(sampleW * sampleH);
+      let darkCount = 0;
+      for (let py = yMin; py < yMax; py++) {
+        for (let px = xMin; px < xMax; px++) {
+          const idx = (py * sampleW + px) * 4;
+          const luma = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+          if (luma < 68) {
+            darkMask[py * sampleW + px] = 1;
+            darkCount++;
+          }
+        }
+      }
+
+      if (darkCount < 35) {
+        setOralTrack((prev) => ({
+          detected: false,
+          x: prev.x + (0.27 - prev.x) * 0.25,
+          y: prev.y + (0.34 - prev.y) * 0.25,
+          width: prev.width + (0.46 - prev.width) * 0.25,
+          height: prev.height + (0.32 - prev.height) * 0.25,
+        }));
+        return;
+      }
+
+      let warmCount = 0;
+      let sumX = 0;
+      let sumY = 0;
+      let minTx = sampleW;
+      let maxTx = 0;
+      let minTy = sampleH;
+      let maxTy = 0;
+
+      for (let py = yMin + 4; py < yMax - 4; py++) {
+        for (let px = xMin + 4; px < xMax - 4; px++) {
+          const idx = (py * sampleW + px) * 4;
+          const r = data[idx];
+          const g = data[idx + 1];
+          const b = data[idx + 2];
+          const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+          // Warm mucosal/tongue/amber film hue inside/adjacent to dark oral cavity
+          if (luma >= 42 && luma <= 215 && r >= 92 && r - g >= 16 && r - b >= 18) {
+            // Check if a dark oral cavity pixel is nearby within 10px radius
+            let nearDark = false;
+            for (let dy = -10; dy <= 10 && !nearDark; dy += 5) {
+              for (let dx = -10; dx <= 10; dx += 5) {
+                const ny = py + dy;
+                const nx = px + dx;
+                if (ny >= 0 && ny < sampleH && nx >= 0 && nx < sampleW && darkMask[ny * sampleW + nx] === 1) {
+                  nearDark = true;
+                  break;
+                }
+              }
+            }
+            if (nearDark) {
+              warmCount++;
+              sumX += px;
+              sumY += py;
+              if (px < minTx) minTx = px;
+              if (px > maxTx) maxTx = px;
+              if (py < minTy) minTy = py;
+              if (py > maxTy) maxTy = py;
+            }
+          }
+        }
+      }
+
+      if (warmCount >= 45 && maxTx > minTx + 6 && maxTy > minTy + 6) {
+        const padX = 0.08;
+        const padY = 0.08;
+        const rawW = Math.max(0.24, Math.min(0.56, (maxTx - minTx) / sampleW + padX * 2));
+        const rawH = Math.max(0.22, Math.min(0.46, (maxTy - minTy) / sampleH + padY * 2));
+        const cx = sumX / warmCount / sampleW;
+        const cy = sumY / warmCount / sampleH;
+        const targetX = Math.max(0.06, Math.min(0.94 - rawW, cx - rawW / 2));
+        const targetY = Math.max(0.06, Math.min(0.94 - rawH, cy - rawH / 2));
+
+        setCaptureRejectedMsg(null);
+        setOralTrack((prev) => ({
+          detected: true,
+          x: prev.x + (targetX - prev.x) * 0.4,
+          y: prev.y + (targetY - prev.y) * 0.4,
+          width: prev.width + (rawW - prev.width) * 0.4,
+          height: prev.height + (rawH - prev.height) * 0.4,
+        }));
+      } else {
+        setOralTrack((prev) => ({
+          detected: false,
+          x: prev.x + (0.27 - prev.x) * 0.25,
+          y: prev.y + (0.34 - prev.y) * 0.25,
+          width: prev.width + (0.46 - prev.width) * 0.25,
+          height: prev.height + (0.32 - prev.height) * 0.25,
+        }));
+      }
+    }, 200);
+
+    return () => window.clearInterval(timer);
   }, [cameraActive]);
 
   const startCamera = async (mode: "environment" | "user" = facingMode) => {
@@ -135,12 +281,35 @@ export default function SmartScreeningPage() {
       );
       return;
     }
+
+    // Strict pre-capture gate: reject random non-mouth/non-tongue scenes immediately
+    if (!oralTrack.detected) {
+      setCaptureRejectedMsg(
+        lang === "id"
+          ? "Foto ditolak: Mulut terbuka dan lidah tidak terdeteksi di kamera. Buka mulut dan arahkan lidah ke kamera hingga kotak berubah hijau sebelum mengambil foto."
+          : "Capture rejected: Open mouth and tongue not detected. Open your mouth and point your tongue at the camera until the lock turns green."
+      );
+      return;
+    }
+
+    setCaptureRejectedMsg(null);
     const canvas = canvasRef.current;
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+
+    // Auto-frame / zoom-crop around the detected mouth & tongue with generous oral cavity padding
+    const cx = oralTrack.x + oralTrack.width / 2;
+    const cy = oralTrack.y + oralTrack.height / 2;
+    const cropW = Math.max(vw * 0.52, Math.min(vw, vw * (oralTrack.width * 1.9)));
+    const cropH = Math.max(vh * 0.52, Math.min(vh, vh * (oralTrack.height * 1.9)));
+    const sx = Math.max(0, Math.min(vw - cropW, cx * vw - cropW / 2));
+    const sy = Math.max(0, Math.min(vh - cropH, cy * vh - cropH / 2));
+
+    canvas.width = Math.round(cropW);
+    canvas.height = Math.round(cropH);
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(video, sx, sy, cropW, cropH, 0, 0, canvas.width, canvas.height);
 
     canvas.toBlob(
       async (blob) => {
@@ -264,11 +433,35 @@ export default function SmartScreeningPage() {
                   muted
                   className="aspect-[4/3] w-full object-cover"
                 />
-                {/* Alignment Guide Overlay — focused tightly on mouth & tongue */}
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  <div className="flex h-[32%] w-[46%] flex-col items-center justify-start rounded-2xl border-2 border-dashed border-[#FDE68A] bg-transparent shadow-[0_0_0_9999px_rgba(6,36,37,0.28)]">
-                    <span className="-mt-6 inline-block rounded-full bg-black/70 px-2.5 py-0.5 text-[11px] font-semibold text-[#FDE68A]">
-                      {lang === "id" ? "Arahkan Mulut & Lidah di Sini" : "Align Mouth & Tongue Here"}
+                {/* Dynamic Auto-Tracking Guide Overlay — locks automatically onto mouth & tongue */}
+                <div className="pointer-events-none absolute inset-0">
+                  <div
+                    style={{
+                      left: `${oralTrack.x * 100}%`,
+                      top: `${oralTrack.y * 100}%`,
+                      width: `${oralTrack.width * 100}%`,
+                      height: `${oralTrack.height * 100}%`,
+                    }}
+                    className={`absolute flex flex-col items-center justify-start rounded-2xl border-2 transition-all duration-150 ${
+                      oralTrack.detected
+                        ? "border-[#34D399] bg-[#34D399]/10 shadow-[0_0_0_9999px_rgba(6,36,37,0.34)]"
+                        : "border-dashed border-[#FDE68A] bg-transparent shadow-[0_0_0_9999px_rgba(6,36,37,0.28)]"
+                    }`}
+                  >
+                    <span
+                      className={`-mt-6 inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        oralTrack.detected
+                          ? "bg-[#065F46] text-[#D1FAE5]"
+                          : "bg-black/75 text-[#FDE68A]"
+                      }`}
+                    >
+                      {oralTrack.detected
+                        ? lang === "id"
+                          ? "Lidah & Mulut Terkunci — Siap Foto"
+                          : "Mouth & Tongue Locked — Ready"
+                        : lang === "id"
+                        ? "Buka Mulut & Tunjukkan Lidah di Sini"
+                        : "Open Mouth & Show Tongue Here"}
                     </span>
                   </div>
                 </div>
@@ -289,6 +482,16 @@ export default function SmartScreeningPage() {
           {cameraError && (
             <div role="alert" className="rounded-xl border border-[#D4AF37] bg-[#FEF9E7] px-3.5 py-2.5 text-xs text-[#5C3F00]">
               {cameraError}
+            </div>
+          )}
+
+          {captureRejectedMsg && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-semibold text-[#B91C1C]"
+            >
+              <XCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{captureRejectedMsg}</span>
             </div>
           )}
 

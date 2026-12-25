@@ -248,6 +248,19 @@ def _detect_oral_film_roi(
     border_mask[:, -rim_x:] = True
 
     bg_lab = np.median(lab_cv[border_mask], axis=0)
+    edge_stds = [
+        float(np.std(lab_cv[:rim_y, :, 0])),
+        float(np.std(lab_cv[-rim_y:, :, 0])),
+        float(np.std(lab_cv[:, :rim_x, 0])),
+        float(np.std(lab_cv[:, -rim_x:, 0])),
+    ]
+    clean_edges = sum(1 for s in edge_stds if s <= 10.0)
+    border_chroma = float(np.hypot(bg_lab[1] - 128.0, bg_lab[2] - 128.0))
+    # Only allow standalone strip-on-card fallback when the image is a genuine clean neutral calibration card.
+    # Random real-world scenes (walls, shirts, faces without open mouth & tongue) must be rejected.
+    if clean_edges < 2 or bg_lab[0] < 165.0 or border_chroma > 18.0:
+        return None, None, 0.0, False
+
     dist_from_bg = np.linalg.norm(lab_cv - bg_lab, axis=2)
 
     # Combine perceptual distance from border background and intrinsic film chroma

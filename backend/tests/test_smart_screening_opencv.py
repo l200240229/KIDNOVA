@@ -147,3 +147,33 @@ def test_screening_in_mouth_tongue_oral_film(client: TestClient, auth_headers: d
     assert body["film_detected"] is True
     assert body["saved_to_history"] is True
     assert body["roi_bbox"] is not None
+
+
+def test_screening_rejects_random_non_mouth_scene(client: TestClient, auth_headers: dict[str, str]):
+    """Random room/wall/shirt/closed-face scene without open mouth & tongue must be rejected."""
+    rng = np.random.default_rng(123)
+    img = np.full((480, 640, 3), (120, 128, 138), dtype=np.uint8)
+    img[:220, :] = (165, 170, 175)
+    img[330:, :] = (48, 52, 66)
+    # Draw a closed-face/skin oval and shirt pattern, but NO dark open oral cavity + tongue
+    cv2.ellipse(img, (320, 210), (70, 90), 0, 0, 360, (125, 148, 185), -1)
+    cv2.rectangle(img, (210, 315), (430, 470), (42, 95, 165), -1)
+    noise = rng.integers(-6, 7, size=img.shape, dtype=np.int16)
+    img = np.clip(img.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+
+    ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+    assert ok
+
+    resp = client.post(
+        "/api/v1/screening/analyze",
+        headers=auth_headers,
+        files={"file": ("random_scene.jpg", buf.tobytes(), "image/jpeg")},
+        data={"source_type": "camera"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["quality_passed"] is False
+    assert body["film_detected"] is False
+    assert body["saved_to_history"] is False
+    issue_codes = {i["code"] for i in body["quality_issues"]}
+    assert "film_not_detected" in issue_codes
