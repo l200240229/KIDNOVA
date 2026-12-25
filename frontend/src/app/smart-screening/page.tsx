@@ -29,6 +29,7 @@ export default function SmartScreeningPage() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const resultsRef = useRef<HTMLElement | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -152,12 +153,19 @@ export default function SmartScreeningPage() {
     );
   };
 
+  const scrollToResults = useCallback(() => {
+    window.setTimeout(() => {
+      resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 120);
+  }, []);
+
   const runImageAnalysis = async (file: File, sourceType: "camera" | "upload") => {
     setAnalyzing(true);
     setError(null);
     try {
       const res = await apiClient.analyzeScreeningImage(file, sourceType);
       setResult(res);
+      scrollToResults();
       if (res.saved_to_history) {
         await loadOverview();
       }
@@ -183,6 +191,7 @@ export default function SmartScreeningPage() {
     try {
       const res = await apiClient.runScreeningDemoSample(kind);
       setResult(res);
+      scrollToResults();
       if (res.saved_to_history) {
         await loadOverview();
       }
@@ -299,10 +308,22 @@ export default function SmartScreeningPage() {
                   type="button"
                   onClick={captureFromCamera}
                   disabled={analyzing}
-                  className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#047857] px-4 text-sm font-bold text-white hover:bg-[#065F46]"
+                  className="btn-press inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#047857] px-4 text-sm font-bold text-white hover:bg-[#065F46] disabled:opacity-60"
                 >
-                  <Camera className="h-4 w-4" aria-hidden="true" />
-                  <span>{lang === "id" ? "Ambil Foto & Analisis" : "Capture & Analyze"}</span>
+                  {analyzing ? (
+                    <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Camera className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>
+                    {analyzing
+                      ? lang === "id"
+                        ? "Menganalisis..."
+                        : "Analyzing..."
+                      : lang === "id"
+                      ? "Ambil Foto & Analisis"
+                      : "Capture & Analyze"}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -337,6 +358,57 @@ export default function SmartScreeningPage() {
               />
             </label>
           </div>
+
+          {analyzing && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2.5 rounded-xl border border-[#B8D8D6] bg-[#EAF3F2] px-3.5 py-2.5 text-xs font-semibold text-[#0B3B3C]"
+            >
+              <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-[#047857]" aria-hidden="true" />
+              <span>
+                {lang === "id"
+                  ? "Foto diterima! Sedang memproses kualitas & kolorimetri dengan OpenCV..."
+                  : "Photo captured! Processing quality & colorimetry with OpenCV..."}
+              </span>
+            </div>
+          )}
+
+          {!analyzing && result && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                result.quality_passed
+                  ? "border-[#6EE7B7] bg-[#ECFDF5] text-[#065F46]"
+                  : "border-[#FCA5A5] bg-[#FEF2F2] text-[#B91C1C]"
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                {result.quality_passed ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {result.quality_passed
+                    ? lang === "id"
+                      ? "Foto diterima & lolos standar! Hasil analisis sudah tampil."
+                      : "Photo accepted & passed! Analysis results are ready below."
+                    : lang === "id"
+                    ? "Foto diterima, namun belum memenuhi standar kualitas. Lihat alasan di bawah."
+                    : "Photo captured, but quality check did not pass. See details below."}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={scrollToResults}
+                className="underline font-bold"
+              >
+                {lang === "id" ? "Lihat Hasil" : "View Result"}
+              </button>
+            </div>
+          )}
 
           {/* Demo Prototype Test Triggers */}
           <div className="rounded-xl border border-[#D4AF37] bg-[#FEF9E7] p-4">
@@ -386,7 +458,10 @@ export default function SmartScreeningPage() {
         </section>
 
         {/* Analysis Output Panel */}
-        <section className="space-y-4 rounded-2xl border border-[#D4E4E3] bg-white p-5 shadow-xs lg:sticky lg:top-20">
+        <section
+          ref={resultsRef}
+          className="scroll-mt-24 space-y-4 rounded-2xl border border-[#D4E4E3] bg-white p-5 shadow-xs lg:sticky lg:top-20"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-bold text-[#0B3B3C]">
               {lang === "id" ? "Hasil Pemeriksaan Kualitas & Kolorimetri" : "Quality Check & Colorimetric Output"}
