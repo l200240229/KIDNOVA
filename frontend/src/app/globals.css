@@ -164,6 +164,15 @@
   }
 }
 
+@keyframes kidnova-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
 .animate-enter {
   animation: kidnova-enter 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -213,6 +222,12 @@
 .animate-splash-progress {
   transform-origin: left center;
   animation: kidnova-splash-progress 1450ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-shimmer {
+  background: linear-gradient(90deg, #eef5f5 25%, #f8fbfb 50%, #eef5f5 75%);
+  background-size: 200% 100%;
+  animation: kidnova-shimmer 1.4s ease-in-out infinite;
 }
 
 .card-interactive {
