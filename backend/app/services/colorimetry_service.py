@@ -158,8 +158,87 @@ def _detect_oral_film_roi(
     img_area = float(h * w)
 
     lab_cv = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+    chroma = np.hypot(lab_cv[:, :, 1] - 128.0, lab_cv[:, :, 2] - 128.0)
 
-    # Estimate border background Lab color (outer 8% rim)
+    # 1. Priority ROI detector for in-mouth / tongue-placed oral film captures
+    # Requires a dark oral cavity (L* < 82) inside the center mouth box so faces/walls/shirts are ignored.
+    gx1, gx2 = int(w * 0.28), int(w * 0.72)
+    gy1, gy2 = int(h * 0.22), int(h * 0.68)
+    center_mask = np.zeros((h, w), dtype=np.uint8)
+    center_mask[gy1:gy2, gx1:gx2] = 255
+
+    l_chan = lab_cv[:, :, 0]
+    a_chan = lab_cv[:, :, 1]
+    b_chan = lab_cv[:, :, 2]
+
+    dark_mouth = ((center_mask == 255) & (l_chan < 82.0)).astype(np.uint8) * 255
+    if float(np.count_nonzero(dark_mouth)) >= img_area * 0.004:
+        mouth_zone = cv2.dilate(dark_mouth, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21)))
+        warm_oral = (
+            (center_mask == 255)
+            & (mouth_zone == 255)
+            & (l_chan >= 38.0)
+            & (l_chan <= 225.0)
+            & (chroma >= 11.0)
+            & (a_chan >= 136.0)
+            & (a_chan >= b_chan - 10.0)
+        )
+        oral_bin = (warm_oral.astype(np.uint8)) * 255
+        oral_bin = cv2.morphologyEx(
+            oral_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        )
+        oral_bin = cv2.morphologyEx(
+            oral_bin, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        )
+
+        oral_contours, _ = cv2.findContours(oral_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        best_oral_score = -1.0
+        best_oral_cnt: np.ndarray | None = None
+        best_oral_bbox: dict[str, int] | None = None
+        best_oral_pos = 0.0
+
+        for cnt in oral_contours:
+            area = cv2.contourArea(cnt)
+            if area < img_area * 0.006 or area > img_area * 0.18:
+                continue
+            x, y, bw, bh = cv2.boundingRect(cnt)
+            if bw <= 14 or bh <= 14:
+                continue
+            rect_fill = area / float(bw * bh)
+            if rect_fill < 0.35:
+                continue
+            cx = (x + bw / 2.0) / float(w)
+            cy = (y + bh / 2.0) / float(h)
+            center_offset = math.hypot(cx - 0.5, cy - 0.5)
+            if center_offset > 0.28:
+                continue
+
+            cand_mask = np.zeros((h, w), dtype=np.uint8)
+            cv2.drawContours(cand_mask, [cnt], -1, 255, -1)
+            mean_a = float(np.mean(a_chan[cand_mask == 255]))
+            pos_s = max(0.0, min(100.0, (1.0 - (center_offset / 0.55)) * 100.0))
+            oral_score = (mean_a - 128.0) * 2.5 + pos_s * 0.5 + rect_fill * 20.0
+
+            if oral_score > best_oral_score:
+                best_oral_score = oral_score
+                best_oral_cnt = cnt
+                best_oral_pos = pos_s
+                best_oral_bbox = {
+                    "x": int(x),
+                    "y": int(y),
+                    "width": int(bw),
+                    "height": int(bh),
+                    "image_width": int(w),
+                    "image_height": int(h),
+                    "center_offset_ratio": round(center_offset, 3),
+                }
+
+        if best_oral_bbox is not None and best_oral_cnt is not None:
+            oral_mask = np.zeros((h, w), dtype=np.uint8)
+            cv2.drawContours(oral_mask, [best_oral_cnt], -1, 255, -1)
+            return best_oral_bbox, oral_mask, round(best_oral_pos, 2), True
+
+    # 2. Fallback ROI detector for standalone oral film strip on neutral calibration card
     border_mask = np.zeros((h, w), dtype=bool)
     rim_y = max(4, int(h * 0.08))
     rim_x = max(4, int(w * 0.08))
@@ -170,8 +249,6 @@ def _detect_oral_film_roi(
 
     bg_lab = np.median(lab_cv[border_mask], axis=0)
     dist_from_bg = np.linalg.norm(lab_cv - bg_lab, axis=2)
-
-    chroma = np.hypot(lab_cv[:, :, 1] - 128.0, lab_cv[:, :, 2] - 128.0)
 
     # Combine perceptual distance from border background and intrinsic film chroma
     score_map = np.clip(0.75 * dist_from_bg + 0.45 * chroma, 0, 255).astype(np.uint8)
@@ -250,88 +327,7 @@ def _detect_oral_film_roi(
         cv2.drawContours(mask, [best_contour], -1, 255, -1)
         return best_bbox, mask, round(best_pos_score, 2), True
 
-    # Secondary ROI detector for in-mouth / tongue-placed oral film captures
-    # Focuses tightly on the inner mouth region so yellow/orange shirts or outer skin are ignored.
-    gx1, gx2 = int(w * 0.28), int(w * 0.72)
-    gy1, gy2 = int(h * 0.22), int(h * 0.68)
-    center_mask = np.zeros((h, w), dtype=np.uint8)
-    center_mask[gy1:gy2, gx1:gx2] = 255
-
-    l_chan = lab_cv[:, :, 0]
-    a_chan = lab_cv[:, :, 1]
-    b_chan = lab_cv[:, :, 2]
-
-    # Identify dark oral cavity interior (L* < 82) and dilate slightly to locate surrounding tongue/mucosa
-    dark_mouth = ((center_mask == 255) & (l_chan < 82.0)).astype(np.uint8) * 255
-    mouth_zone = cv2.dilate(dark_mouth, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21)))
-
-    # True tongue/mucosal redness: high a* (pink/red) where redness dominates or inside dark oral cavity
-    warm_oral = (
-        (center_mask == 255)
-        & (l_chan >= 38.0)
-        & (l_chan <= 225.0)
-        & (chroma >= 11.0)
-        & (
-            ((a_chan >= 141.0) & (a_chan >= b_chan - 6.0))
-            | ((mouth_zone == 255) & (a_chan >= 136.0) & (a_chan >= b_chan - 10.0))
-        )
-    )
-    oral_bin = (warm_oral.astype(np.uint8)) * 255
-    oral_bin = cv2.morphologyEx(
-        oral_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    )
-    oral_bin = cv2.morphologyEx(
-        oral_bin, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
-    )
-
-    oral_contours, _ = cv2.findContours(oral_bin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    best_oral_score = -1.0
-    best_oral_cnt: np.ndarray | None = None
-    best_oral_bbox: dict[str, int] | None = None
-    best_oral_pos = 0.0
-
-    for cnt in oral_contours:
-        area = cv2.contourArea(cnt)
-        if area < img_area * 0.008 or area > img_area * 0.22:
-            continue
-        x, y, bw, bh = cv2.boundingRect(cnt)
-        if bw <= 14 or bh <= 14:
-            continue
-        rect_fill = area / float(bw * bh)
-        if rect_fill < 0.35:
-            continue
-        cx = (x + bw / 2.0) / float(w)
-        cy = (y + bh / 2.0) / float(h)
-        center_offset = math.hypot(cx - 0.5, cy - 0.5)
-        if center_offset > 0.30:
-            continue
-
-        cand_mask = np.zeros((h, w), dtype=np.uint8)
-        cv2.drawContours(cand_mask, [cnt], -1, 255, -1)
-        mean_a = float(np.mean(a_chan[cand_mask == 255]))
-        pos_s = max(0.0, min(100.0, (1.0 - (center_offset / 0.55)) * 100.0))
-        oral_score = (mean_a - 128.0) * 2.5 + pos_s * 0.5 + rect_fill * 20.0
-
-        if oral_score > best_oral_score:
-            best_oral_score = oral_score
-            best_oral_cnt = cnt
-            best_oral_pos = pos_s
-            best_oral_bbox = {
-                "x": int(x),
-                "y": int(y),
-                "width": int(bw),
-                "height": int(bh),
-                "image_width": int(w),
-                "image_height": int(h),
-                "center_offset_ratio": round(center_offset, 3),
-            }
-
-    if best_oral_bbox is None or best_oral_cnt is None:
-        return None, None, 0.0, False
-
-    oral_mask = np.zeros((h, w), dtype=np.uint8)
-    cv2.drawContours(oral_mask, [best_oral_cnt], -1, 255, -1)
-    return best_oral_bbox, oral_mask, round(best_oral_pos, 2), True
+    return None, None, 0.0, False
 
 
 def _extract_core_roi_mask(mask: np.ndarray, bbox: dict[str, int]) -> np.ndarray:

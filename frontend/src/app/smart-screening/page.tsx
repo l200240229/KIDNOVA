@@ -264,11 +264,11 @@ export default function SmartScreeningPage() {
                   muted
                   className="aspect-[4/3] w-full object-cover"
                 />
-                {/* Alignment Guide Overlay */}
+                {/* Alignment Guide Overlay — focused tightly on mouth & tongue */}
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  <div className="h-[46%] w-[58%] rounded-xl border-2 border-dashed border-[#FDE68A] bg-transparent">
-                    <span className="m-2 inline-block rounded bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-[#FDE68A]">
-                      {lang === "id" ? "Posisikan Lidah / Oral Film di Sini" : "Align Tongue / Oral Film Here"}
+                  <div className="flex h-[32%] w-[46%] flex-col items-center justify-start rounded-2xl border-2 border-dashed border-[#FDE68A] bg-transparent shadow-[0_0_0_9999px_rgba(6,36,37,0.28)]">
+                    <span className="-mt-6 inline-block rounded-full bg-black/70 px-2.5 py-0.5 text-[11px] font-semibold text-[#FDE68A]">
+                      {lang === "id" ? "Arahkan Mulut & Lidah di Sini" : "Align Mouth & Tongue Here"}
                     </span>
                   </div>
                 </div>
