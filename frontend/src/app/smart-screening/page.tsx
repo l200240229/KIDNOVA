@@ -628,20 +628,20 @@ export default function SmartScreeningPage() {
                       <p className="text-xs font-semibold text-[#704E00]">
                         {lang === "id" ? "Perbandingan Baseline vs Sampel" : "Baseline vs Sample Swatch"}
                       </p>
-                      <div className="mt-2 flex items-center gap-3">
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
                         <div className="flex items-center gap-1.5">
                           <span
-                            className="h-7 w-7 rounded-lg border border-black/20"
+                            className="h-6 w-6 shrink-0 rounded-lg border border-black/20"
                             style={{
                               backgroundColor: rgbToCss(result.baseline_comparison?.baseline_rgb),
                             }}
                           />
                           <span className="text-xs font-medium text-[#5C3F00]">Baseline</span>
                         </div>
-                        <span className="text-xs font-bold text-[#704E00]">-&gt;</span>
+                        <span className="text-xs font-bold text-[#704E00]">→</span>
                         <div className="flex items-center gap-1.5">
                           <span
-                            className="h-7 w-7 rounded-lg border border-black/20"
+                            className="h-6 w-6 shrink-0 rounded-lg border border-black/20"
                             style={{ backgroundColor: rgbToCss(result.rgb_mean) }}
                           />
                           <span className="text-xs font-medium text-[#5C3F00]">
