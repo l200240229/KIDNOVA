@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
+from app.core.config import DEFAULT_CALIBRATION_CONFIG, get_settings
 from app.core.deps import get_current_user
 from app.db.init_db import ensure_default_calibration
 from app.db.models import ColorimetricAnalysis, User
@@ -242,3 +242,75 @@ def analyze_demo_sample(
     }
     result = analyze_oral_film_image(raw_bytes, cal_dict)
     return _persist_if_passed(db, current_user, cal.id, cal.code, "demo_sample", result)
+
+
+def _stateless_response(
+    source_type: str,
+    result,
+) -> ColorimetricAnalyzeResponse:
+    now = datetime.now(timezone.utc)
+    return ColorimetricAnalyzeResponse(
+        analysis_id=None,
+        saved_to_history=False,
+        captured_at=now,
+        source_type=source_type,
+        image_format=result.image_format,
+        quality_passed=result.quality_passed,
+        sharpness_score=result.sharpness_score,
+        lighting_score=result.lighting_score,
+        position_score=result.position_score,
+        film_detected=result.film_detected,
+        quality_issues=result.quality_issues,
+        roi_bbox=result.roi_bbox,
+        annotated_preview_base64=result.annotated_preview_base64,
+        rgb_mean=result.rgb_mean,
+        hsv_mean=result.hsv_mean,
+        lab_mean=result.lab_mean,
+        delta_e_76=result.delta_e_76,
+        delta_e_2000=result.delta_e_2000,
+        intensity_change_pct=result.intensity_change_pct,
+        aunp_shift_index=result.aunp_shift_index,
+        baseline_comparison=result.baseline_comparison,
+        calibration_code=DEFAULT_CALIBRATION_CONFIG["code"],
+        is_simulation=True,
+        non_diagnostic_notice_id=NON_DIAGNOSTIC_NOTICE_ID,
+        non_diagnostic_notice_en=NON_DIAGNOSTIC_NOTICE_EN,
+    )
+
+
+@router.post("/opencv-analyze", response_model=ColorimetricAnalyzeResponse)
+async def stateless_opencv_analyze(
+    file: UploadFile = File(...),
+    source_type: Literal["camera", "upload", "demo_sample"] = Form("upload"),
+) -> ColorimetricAnalyzeResponse:
+    settings = get_settings()
+    raw_bytes = await file.read()
+    if len(raw_bytes) == 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
+    if len(raw_bytes) > settings.max_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Uploaded image exceeds the 8 MB size limit.",
+        )
+    try:
+        result = analyze_oral_film_image(raw_bytes, DEFAULT_CALIBRATION_CONFIG)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return _stateless_response(source_type, result)
+
+
+@router.post("/opencv-demo-sample", response_model=ColorimetricAnalyzeResponse)
+def stateless_opencv_demo_sample(
+    sample_kind: Literal["valid", "valid_shifted", "blurry", "dark", "empty", "offcenter"] = Query("valid"),
+) -> ColorimetricAnalyzeResponse:
+    sample_generators = {
+        "valid": lambda: make_valid_oral_film_png((96, 152, 198)),
+        "valid_shifted": lambda: make_valid_oral_film_png((118, 128, 178)),
+        "blurry": make_blurry_oral_film_png,
+        "dark": make_dark_oral_film_png,
+        "empty": make_empty_background_png,
+        "offcenter": make_offcenter_oral_film_png,
+    }
+    raw_bytes = sample_generators[sample_kind]()
+    result = analyze_oral_film_image(raw_bytes, DEFAULT_CALIBRATION_CONFIG)
+    return _stateless_response("demo_sample", result)

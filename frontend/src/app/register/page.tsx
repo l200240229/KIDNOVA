@@ -7,6 +7,7 @@ import { ArrowRight, Lock, Mail, User } from "lucide-react";
 import { apiClient, setAuthToken } from "@/lib/api";
 import { useLanguage } from "@/lib/i18n";
 import { LanguageSwitcher, NonDiagnosticBanner } from "@/components/Badges";
+import { GoogleAuthButton } from "@/components/GoogleAuthButton";
 import { BrandLogoMark } from "@/components/MedicalIllustrations";
 
 export default function RegisterPage() {
@@ -49,6 +50,19 @@ export default function RegisterPage() {
     }
   };
 
+  const handleGoogleRegister = async () => {
+    setError(null);
+    setLoading(true);
+    try {
+      const auth = await apiClient.loginWithGoogle();
+      setAuthToken(auth.access_token);
+      router.push("/dashboard");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Google Sign-In failed");
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F5F9F9] px-4 py-8">
       <div className="mx-auto max-w-md space-y-6">
@@ -76,7 +90,16 @@ export default function RegisterPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          <div className="mt-5">
+            <GoogleAuthButton onClick={handleGoogleRegister} disabled={loading} mode="register" />
+            <div className="my-4 flex items-center gap-3 text-xs text-[#64748B]">
+              <span className="h-px flex-1 bg-[#E2ECEB]" />
+              <span>{lang === "id" ? "atau daftar dengan email" : "or sign up with email"}</span>
+              <span className="h-px flex-1 bg-[#E2ECEB]" />
+            </div>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label htmlFor="reg-name" className="block text-sm font-semibold text-[#0C2627]">
                 {t.auth.fullNameLabel}

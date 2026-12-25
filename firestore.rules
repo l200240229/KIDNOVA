@@ -1,0 +1,362 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model (KIDNOVA Digital Healthcare App)
+    // ===============================================================
+    //
+    // Strictly user-scoped hierarchy under /users/{userId}.
+    //
+    // Collection: users
+    // Document ID: {userId} (must match request.auth.uid)
+    // Fields:
+    //   - email: string (required, valid email, <= 160 chars)
+    //   - full_name: string (required, 1..120 chars)
+    //   - preferred_language: string (required, 'id' | 'en')
+    //   - is_demo: bool (required, immutable after create)
+    //   - created_at: string | timestamp (required, immutable after create)
+    //   - updated_at: string | timestamp (required)
+    //   - profile: map (required, <= 30 keys)
+    //   - settings: map (required, <= 20 keys)
+    //
+    // Subcollection: users/{userId}/oral_film_logs
+    // Document ID: {logId}
+    // Fields:
+    //   - slot_key: string (required, 'morning' | 'evening')
+    //   - status: string (required, 'completed' | 'skipped')
+    //   - taken_at: string (required, 1..64 chars)
+    //   - dissolution_confirmed: bool (required)
+    //   - complaint_notes: string | null (optional, <= 1000 chars)
+    //   - protocol_id: string (optional, <= 64 chars)
+    //   - is_simulation: bool (optional)
+    //   - created_at: string | timestamp (optional)
+    //
+    // Subcollection: users/{userId}/colorimetric_analyses
+    // Document ID: {analysisId}
+    // Fields:
+    //   - captured_at: string (required, 1..64 chars)
+    //   - quality_passed: bool (required)
+    //   - delta_e_2000: number (required, 0..1000)
+    //   - intensity_change_pct: number (required, -1000..1000)
+    //   - annotated_preview_base64: string | null (optional, <= 250000 chars)
+    //   - source_type, image_format, calibration_code, sharpness_score,
+    //     lighting_score, position_score, film_detected, delta_e_76,
+    //     aunp_shift_index, is_simulation, rgb_mean, hsv_mean, lab_mean,
+    //     roi_bbox, baseline_comparison, quality_issues (optional, bounded)
+    //
+    // Subcollection: users/{userId}/risk_assessments
+    // Document ID: {assessmentId}
+    // Fields:
+    //   - assessed_at: string (required, 1..64 chars)
+    //   - factor_count: int (required, 0..50)
+    //   - risk_factors: list (required, <= 20 items)
+    //   - summary_id: string (required, 1..2000 chars)
+    //   - summary_en: string (required, 1..2000 chars)
+    //   - summary_tier, answers, recommendations_id, recommendations_en,
+    //     uacr_egfr_advised, is_simulation (optional, bounded)
+    //
+    // Subcollection: users/{userId}/notifications
+    // Document ID: {notifId}
+    // Fields:
+    //   - is_read: bool (required; only field mutable on update)
+    //   - category, title_id, title_en, message_id, message_en,
+    //     target_route, is_simulation, created_at (optional, bounded)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() > 3 &&
+        email.size() <= 160 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidTimestampOrString(val) {
+      return val is timestamp || (val is string && val.size() > 0 && val.size() <= 64);
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidOptionalList(data, field, maxItems) {
+      return !(field in data) ||
+        (data[field] is list && data[field].size() <= maxItems);
+    }
+
+    function isValidOptionalMap(data, field, maxKeys) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is map && data[field].size() <= maxKeys);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      let allowed = [
+        'email',
+        'full_name',
+        'preferred_language',
+        'is_demo',
+        'created_at',
+        'updated_at',
+        'profile',
+        'settings'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, allowed) &&
+        isValidEmail(data.email) &&
+        data.full_name is string &&
+        data.full_name.size() > 0 &&
+        data.full_name.size() <= 120 &&
+        data.preferred_language in ['id', 'en'] &&
+        data.is_demo is bool &&
+        isValidTimestampOrString(data.created_at) &&
+        isValidTimestampOrString(data.updated_at) &&
+        data.profile is map &&
+        data.profile.size() <= 30 &&
+        data.settings is map &&
+        data.settings.size() <= 20;
+    }
+
+    function isValidOralFilmLog(data) {
+      let required = ['slot_key', 'status', 'taken_at', 'dissolution_confirmed'];
+      let allowed = [
+        'slot_key',
+        'status',
+        'taken_at',
+        'dissolution_confirmed',
+        'complaint_notes',
+        'protocol_id',
+        'is_simulation',
+        'created_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, required) &&
+        data.slot_key in ['morning', 'evening'] &&
+        data.status in ['completed', 'skipped'] &&
+        data.taken_at is string &&
+        data.taken_at.size() > 0 &&
+        data.taken_at.size() <= 64 &&
+        data.dissolution_confirmed is bool &&
+        isValidOptionalString(data, 'complaint_notes', 1000) &&
+        isValidOptionalString(data, 'protocol_id', 64) &&
+        isValidOptionalBool(data, 'is_simulation') &&
+        (!('created_at' in data) || isValidTimestampOrString(data.created_at));
+    }
+
+    function isValidColorimetricAnalysis(data) {
+      let required = ['captured_at', 'quality_passed', 'delta_e_2000', 'intensity_change_pct'];
+      let allowed = [
+        'captured_at',
+        'quality_passed',
+        'delta_e_2000',
+        'intensity_change_pct',
+        'annotated_preview_base64',
+        'source_type',
+        'image_format',
+        'sharpness_score',
+        'lighting_score',
+        'position_score',
+        'film_detected',
+        'delta_e_76',
+        'aunp_shift_index',
+        'calibration_code',
+        'is_simulation',
+        'rgb_mean',
+        'hsv_mean',
+        'lab_mean',
+        'roi_bbox',
+        'baseline_comparison',
+        'quality_issues'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, required) &&
+        data.captured_at is string &&
+        data.captured_at.size() > 0 &&
+        data.captured_at.size() <= 64 &&
+        data.quality_passed is bool &&
+        data.delta_e_2000 is number &&
+        data.delta_e_2000 >= 0 &&
+        data.delta_e_2000 <= 1000 &&
+        data.intensity_change_pct is number &&
+        data.intensity_change_pct >= -1000 &&
+        data.intensity_change_pct <= 1000 &&
+        isValidOptionalString(data, 'annotated_preview_base64', 250000) &&
+        isValidOptionalString(data, 'source_type', 32) &&
+        isValidOptionalString(data, 'image_format', 16) &&
+        isValidOptionalString(data, 'calibration_code', 64) &&
+        isValidOptionalNumber(data, 'sharpness_score', 0, 1000) &&
+        isValidOptionalNumber(data, 'lighting_score', 0, 1000) &&
+        isValidOptionalNumber(data, 'position_score', 0, 1000) &&
+        isValidOptionalBool(data, 'film_detected') &&
+        isValidOptionalNumber(data, 'delta_e_76', 0, 1000) &&
+        isValidOptionalNumber(data, 'aunp_shift_index', -1000, 1000) &&
+        isValidOptionalBool(data, 'is_simulation') &&
+        isValidOptionalMap(data, 'rgb_mean', 4) &&
+        isValidOptionalMap(data, 'hsv_mean', 4) &&
+        isValidOptionalMap(data, 'lab_mean', 4) &&
+        isValidOptionalMap(data, 'roi_bbox', 10) &&
+        isValidOptionalMap(data, 'baseline_comparison', 10) &&
+        isValidOptionalList(data, 'quality_issues', 20);
+    }
+
+    function isValidRiskAssessment(data) {
+      let required = ['assessed_at', 'factor_count', 'risk_factors', 'summary_id', 'summary_en'];
+      let allowed = [
+        'assessed_at',
+        'factor_count',
+        'risk_factors',
+        'summary_id',
+        'summary_en',
+        'summary_tier',
+        'answers',
+        'recommendations_id',
+        'recommendations_en',
+        'uacr_egfr_advised',
+        'is_simulation'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, required) &&
+        data.assessed_at is string &&
+        data.assessed_at.size() > 0 &&
+        data.assessed_at.size() <= 64 &&
+        data.factor_count is int &&
+        data.factor_count >= 0 &&
+        data.factor_count <= 50 &&
+        data.risk_factors is list &&
+        data.risk_factors.size() <= 20 &&
+        data.summary_id is string &&
+        data.summary_id.size() > 0 &&
+        data.summary_id.size() <= 2000 &&
+        data.summary_en is string &&
+        data.summary_en.size() > 0 &&
+        data.summary_en.size() <= 2000 &&
+        isValidOptionalString(data, 'summary_tier', 64) &&
+        isValidOptionalMap(data, 'answers', 30) &&
+        isValidOptionalList(data, 'recommendations_id', 20) &&
+        isValidOptionalList(data, 'recommendations_en', 20) &&
+        isValidOptionalBool(data, 'uacr_egfr_advised') &&
+        isValidOptionalBool(data, 'is_simulation');
+    }
+
+    function isValidNotification(data) {
+      let required = ['is_read'];
+      let allowed = [
+        'is_read',
+        'category',
+        'title_id',
+        'title_en',
+        'message_id',
+        'message_en',
+        'target_route',
+        'is_simulation',
+        'created_at'
+      ];
+      return hasOnlyAllowedFields(data, allowed) &&
+        hasRequiredFields(data, required) &&
+        data.is_read is bool &&
+        isValidOptionalString(data, 'category', 64) &&
+        isValidOptionalString(data, 'title_id', 200) &&
+        isValidOptionalString(data, 'title_en', 200) &&
+        isValidOptionalString(data, 'message_id', 1000) &&
+        isValidOptionalString(data, 'message_en', 1000) &&
+        isValidOptionalString(data, 'target_route', 200) &&
+        isValidOptionalBool(data, 'is_simulation') &&
+        (!('created_at' in data) || isValidTimestampOrString(data.created_at));
+    }
+
+    // ===============================================================
+    // User-Scoped Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // Allow owner to get their own document; disallow collection-wide list and delete
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) &&
+        isValidUser(request.resource.data) &&
+        areImmutableFieldsUnchanged(['created_at', 'is_demo']);
+      allow delete: if false;
+
+      match /oral_film_logs/{logId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidOralFilmLog(request.resource.data);
+        allow update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      match /colorimetric_analyses/{analysisId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidColorimetricAnalysis(request.resource.data);
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /risk_assessments/{assessmentId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidRiskAssessment(request.resource.data);
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /notifications/{notifId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidNotification(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidNotification(request.resource.data) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['is_read']);
+        allow delete: if false;
+      }
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

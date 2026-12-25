@@ -85,8 +85,8 @@ export function AppShell({
     { href: "/profile", label: t.nav.profile, shortLabel: "Profile", icon: UserCheck },
   ];
 
-  const handleLogout = () => {
-    setAuthToken(null);
+  const handleLogout = async () => {
+    await apiClient.logout();
     router.push("/login");
   };
 
